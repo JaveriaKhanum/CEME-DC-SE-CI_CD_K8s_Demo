@@ -21,25 +21,48 @@ start_tunnel() {
   local out_var="$3"
   local url=""
   local pid=""
+  local code=""
+
   printf -v "$out_var" '%s' ""
-  for _ in 1 2 3; do
+
+  for attempt in 1 2 3; do
     rm -f "$log_file"
-    nohup /tmp/cloudflared tunnel --protocol http2 --url "http://127.0.0.1:${port}" </dev/null > "$log_file" 2>&1 &
+
+    nohup /tmp/cloudflared tunnel --protocol http2 \
+      --url "http://127.0.0.1:${port}" \
+      </dev/null > "$log_file" 2>&1 &
     pid=$!
-    for _ in $(seq 1 15); do
-      url=$(grep -o 'https://[-a-zA-Z0-9]*\.trycloudflare\.com' "$log_file" | grep -v 'api\.trycloudflare\.com' | head -n 1 || true)
-      if [ -n "$url" ]; then
-        printf -v "$out_var" '%s' "$url"
-        return 0
+
+    for _ in $(seq 1 30); do
+      url=$(grep -o 'https://[-a-zA-Z0-9]*\.trycloudflare\.com' "$log_file" \
+        | grep -v 'api\.trycloudflare\.com' | head -n 1 || true)
+
+      if [ -n "$url" ] && kill -0 "$pid" 2>/dev/null; then
+        sleep 5
+        code=$(curl -sS -o /dev/null -w '%{http_code}' \
+          --max-time 8 "$url/" 2>/dev/null || true)
+
+        case "$code" in
+          000|502|503|504|530)
+            ;;
+          *)
+            printf -v "$out_var" '%s' "$url"
+            return 0
+            ;;
+        esac
       fi
+
       if ! kill -0 "$pid" 2>/dev/null; then
         break
       fi
+
       sleep 1
     done
+
     kill "$pid" 2>/dev/null || true
-    sleep 3
+    sleep 10
   done
+
   return 1
 }
 
